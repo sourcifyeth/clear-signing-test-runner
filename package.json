@@ -12,7 +12,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc && chmod +x dist/cli.js",
+    "build": "tsc && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "clean": "rm -rf dist",
     "start": "node dist/cli.js",
     "prepublishOnly": "npm run clean && npm run build"

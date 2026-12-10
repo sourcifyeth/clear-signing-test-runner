@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
@@ -70,7 +70,7 @@ async function buildIndexForRegistry(
   for (const file of files) {
     try {
       const { descriptor } = await loadMergedDescriptor(file);
-      indexOneDescriptor(descriptor, relative(registryRoot, file), index);
+      indexOneDescriptor(descriptor, toPosixRelativePath(registryRoot, file), index);
     } catch {
       // A bad descriptor (parse error, missing include, cycle) shouldn't
       // poison the whole index. Skip it and keep walking — the requested
@@ -85,7 +85,7 @@ async function buildIndexForSingleDescriptor(
 ): Promise<EmbeddedDescriptorBundle> {
   const { descriptor, visited } = await loadMergedDescriptor(absolute);
   const descriptorDirectory = commonAncestorDir(visited);
-  const file = relative(descriptorDirectory, absolute);
+  const file = toPosixRelativePath(descriptorDirectory, absolute);
   const index: RegistryIndex = { calldataIndex: {}, typedDataIndex: {} };
   indexOneDescriptor(descriptor, file, index);
   return { descriptorDirectory, index };
@@ -220,33 +220,38 @@ async function loadMergedDescriptor(rootPath: string): Promise<MergeResult> {
 }
 
 /**
- * Longest directory prefix shared by every absolute file path. Used by the
+ * Compute a POSIX-slash (`/`-separated) path from `fromDir` to `toFile`.
+ * `RegistryIndex` entries use POSIX `/` separators across all platforms so
+ * `@ethereum-sourcify/clear-signing`'s `resolveIncludePath` can pop directory
+ * segments when resolving `..` in `includes` chains.
+ */
+function toPosixRelativePath(fromDir: string, toFile: string): string {
+  const rel = relative(fromDir, toFile);
+  return sep === "/" ? rel : rel.split(sep).join("/");
+}
+
+/**
+ * Longest directory prefix shared by every descriptor file path. Used by the
  * single-descriptor fallback so the library has enough path context to
- * resolve `..` traversals correctly.
+ * resolve `..` traversals correctly across both POSIX and Windows paths.
  */
 function commonAncestorDir(absolutePaths: string[]): string {
-  if (absolutePaths.length === 0) {
-    throw new Error("commonAncestorDir: no paths");
+  const [first, ...rest] = absolutePaths;
+  if (first === undefined) throw new Error("commonAncestorDir: no paths");
+  let ancestor = dirname(first);
+  for (const file of rest) {
+    for (;;) {
+      const rel = relative(ancestor, file);
+      const outside = rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
+      if (!outside) break;
+      const parent = dirname(ancestor);
+      if (parent === ancestor) {
+        throw new Error(`commonAncestorDir: paths have different roots (${first} vs ${file})`);
+      }
+      ancestor = parent;
+    }
   }
-  if (absolutePaths.length === 1) {
-    const only = absolutePaths[0];
-    if (only === undefined) throw new Error("commonAncestorDir: empty path");
-    return dirname(only);
-  }
-  const segmentLists = absolutePaths.map((p) => p.split("/"));
-  const first = segmentLists[0];
-  if (!first) throw new Error("commonAncestorDir: empty path list");
-  let prefixLen = first.length;
-  for (let listIdx = 1; listIdx < segmentLists.length; listIdx++) {
-    const other = segmentLists[listIdx];
-    if (!other) continue;
-    const limit = Math.min(prefixLen, other.length);
-    let i = 0;
-    while (i < limit && other[i] === first[i]) i++;
-    prefixLen = i;
-  }
-  const joined = first.slice(0, prefixLen).join("/");
-  return joined === "" ? "/" : joined;
+  return ancestor;
 }
 
 function keccak256Hex(asciiInput: string): string {
