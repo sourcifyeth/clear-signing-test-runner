@@ -11,7 +11,6 @@ A CLI that drives [`@ethereum-sourcify/clear-signing`](https://github.com/sourci
 ```bash
 npm install
 npm run build        # tsc + chmod +x dist/cli.js
-npm test             # tsc && node --test
 node dist/cli.js <tests-file> -o <results-file> [--verbose]
 ```
 
@@ -98,7 +97,7 @@ Source of truth: [`specs/erc7730-tests-v2.schema.json`](https://github.com/ether
 
 **Whole-registry indexing.** Every `calldata-*.json` / `eip712-*.json` under `<root>/registry/**` and `<root>/ercs/**` gets indexed, not just the descriptor the test file points at. Reason: descriptors with `format: "calldata"` fields embed inner calls into other contracts (kiln-fee-splitter-factory targets any of the sibling Vault descriptors, for instance). The library renders those inner calls by recursively calling `format()` with the same resolver options, so every contract that *could* be embed-called needs to be in the index — otherwise the inner field renders as `NO_DESCRIPTOR`. Empirically, indexing the full upstream registry (~650 descriptors with recursive include merge) takes ~60ms per invocation. Tests/, testsv2/, and dot-directories are skipped during the walk.
 
-**Registry root detection.** Walks up from the descriptor's path looking for a directory named `registry`; the root is its parent (so `<root>/registry/<entity>/**` and `<root>/ercs/**` both sit beneath it). If detection fails (synthetic fixtures outside the registry layout), falls back to single-descriptor mode using platform-aware `commonAncestorDir` over the include chain (comparing Windows drive/UNC roots and segments case-insensitively while preserving POSIX case-sensitivity). Stored `RegistryIndex` paths are always normalized to POSIX `/` separators (`toPosixRelativePath`) even when `descriptorDirectory` is a native OS path.
+**Registry root detection.** Walks up from the descriptor's path looking for a directory named `registry`; the root is its parent (so `<root>/registry/<entity>/**` and `<root>/ercs/**` both sit beneath it). If detection fails (synthetic fixtures outside the registry layout), falls back to single-descriptor mode using `commonAncestorDir` over the include chain — that path stays as-is for tests that don't have a registry around them.
 
 **Why `descriptorDirectory` matters.** Through at least 0.1.8 the library's `resolveIncludePath` walks `..` segments against the index value and silently drops `..` once it runs out of segments to pop. If we stored bare basenames, an include like `"../../ercs/foo.json"` from a common file would have its traversal absorbed and resolve to the wrong filesystem location. Anchoring `descriptorDirectory` at the registry root (and storing each descriptor as its full path relative to that root) gives the library's `..` math enough leading segments to land correctly.
 

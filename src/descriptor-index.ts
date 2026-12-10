@@ -1,6 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import path, { basename, dirname, join, resolve } from "node:path";
-import type { PlatformPath } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
@@ -226,81 +225,33 @@ async function loadMergedDescriptor(rootPath: string): Promise<MergeResult> {
  * `@ethereum-sourcify/clear-signing`'s `resolveIncludePath` can pop directory
  * segments when resolving `..` in `includes` chains.
  */
-export function toPosixRelativePath(
-  fromDir: string,
-  toFile: string,
-  pathApi: Pick<PlatformPath, "relative" | "sep"> = path,
-): string {
-  const rel = pathApi.relative(fromDir, toFile);
-  return pathApi.sep === "/" ? rel : rel.split(pathApi.sep).join("/");
+function toPosixRelativePath(fromDir: string, toFile: string): string {
+  const rel = relative(fromDir, toFile);
+  return sep === "/" ? rel : rel.split(sep).join("/");
 }
 
 /**
  * Longest directory prefix shared by every descriptor file path. Used by the
  * single-descriptor fallback so the library has enough path context to
  * resolve `..` traversals correctly across both POSIX and Windows paths.
- *
- * When `pathApi.sep === "\\"` (`win32`), drive roots and directory segments are
- * compared case-insensitively (matching default Windows filesystem semantics
- * while preserving the casing of the first path; per-directory case-sensitive
- * NTFS configurations are not modeled). POSIX paths compare case-sensitively.
  */
-export function commonAncestorDir(
-  paths: string[],
-  pathApi: Pick<PlatformPath, "dirname" | "join" | "parse" | "resolve" | "sep"> = path,
-): string {
-  if (paths.length === 0) {
-    throw new Error("commonAncestorDir: no paths");
+function commonAncestorDir(absolutePaths: string[]): string {
+  const [first, ...rest] = absolutePaths;
+  if (first === undefined) throw new Error("commonAncestorDir: no paths");
+  let ancestor = dirname(first);
+  for (const file of rest) {
+    for (;;) {
+      const rel = relative(ancestor, file);
+      const outside = rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
+      if (!outside) break;
+      const parent = dirname(ancestor);
+      if (parent === ancestor) {
+        throw new Error(`commonAncestorDir: paths have different roots (${first} vs ${file})`);
+      }
+      ancestor = parent;
+    }
   }
-
-  const isWin32 = pathApi.sep === "\\";
-  let firstRoot: string | undefined;
-  let firstNormRoot: string | undefined;
-  let prefix: string[] | undefined;
-
-  for (const rawPath of paths) {
-    if (rawPath === undefined || rawPath === "") {
-      throw new Error("commonAncestorDir: empty path");
-    }
-
-    const dir = pathApi.dirname(pathApi.resolve(rawPath));
-    const root = pathApi.parse(dir).root;
-    const normRoot = isWin32 ? root.toLowerCase() : root;
-
-    const rel = dir.slice(root.length);
-    const segments = rel === "" ? [] : rel.split(pathApi.sep).filter(Boolean);
-
-    if (firstRoot === undefined || firstNormRoot === undefined || prefix === undefined) {
-      firstRoot = root;
-      firstNormRoot = normRoot;
-      prefix = segments;
-      continue;
-    }
-
-    if (normRoot !== firstNormRoot) {
-      throw new Error(
-        `commonAncestorDir: paths have different roots ('${firstRoot}' vs '${root}')`,
-      );
-    }
-
-    const limit = Math.min(prefix.length, segments.length);
-    let i = 0;
-    while (i < limit) {
-      const lhs = prefix[i];
-      const rhs = segments[i];
-      if (lhs === undefined || rhs === undefined) break;
-      const equal = isWin32 ? lhs.toLowerCase() === rhs.toLowerCase() : lhs === rhs;
-      if (!equal) break;
-      i++;
-    }
-    prefix = prefix.slice(0, i);
-  }
-
-  if (firstRoot === undefined || prefix === undefined) {
-    throw new Error("commonAncestorDir: no paths");
-  }
-
-  return prefix.length === 0 ? firstRoot : pathApi.join(firstRoot, ...prefix);
+  return ancestor;
 }
 
 function keccak256Hex(asciiInput: string): string {
