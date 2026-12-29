@@ -34,6 +34,15 @@ export interface RenderedDisplay {
   fields: RenderedField[];
 }
 
+/**
+ * Expected result of a case where the descriptor must not apply to the
+ * input. `reason` is information only.
+ */
+export interface NoMatchExpectation {
+  match: false;
+  reason?: string;
+}
+
 export interface DataProviderInput {
   tokens?: Record<string, { symbol: string; decimals: number; name: string }>;
   /** Local (non-ENS) display names — feeds `resolveLocalName`. */
@@ -64,13 +73,13 @@ export interface CalldataTestCaseInput {
    */
   from?: string;
   txHash?: string;
-  expected: RenderedDisplay;
+  expected: RenderedDisplay | NoMatchExpectation;
 }
 
 export interface Eip712TestCaseInput {
   description: string;
   data: Eip712TypedDataInput;
-  expected: RenderedDisplay;
+  expected: RenderedDisplay | NoMatchExpectation;
 }
 
 export type TestCaseInput = CalldataTestCaseInput | Eip712TestCaseInput;
@@ -87,7 +96,8 @@ export type CaseStatus = "pass" | "fail" | "error" | "skipped";
 export interface CaseResult {
   description: string;
   status: CaseStatus;
-  rendered?: RenderedDisplay;
+  /** `{ match: false }` when the library did not apply a descriptor. */
+  rendered?: RenderedDisplay | { match: false };
   message?: string;
 }
 

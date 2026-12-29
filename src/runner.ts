@@ -19,6 +19,8 @@ import type {
   CaseResult,
   Eip712TestCaseInput,
   CalldataTestCaseInput,
+  NoMatchExpectation,
+  RenderedDisplay,
   ResultsFile,
   TestCaseInput,
   TestsFileInput,
@@ -84,8 +86,33 @@ async function runOneCase(
       : await formatCalldataCase(tc, ctx);
 
     const rendered = mapDisplayModel(model);
-    const cmp = compareRendered(rendered, tc.expected);
     const hasTopLevelWarning = (model.warnings?.length ?? 0) > 0;
+
+    if (isNoMatchExpectation(tc.expected)) {
+      // The library shows a refusal as an empty display with a warning.
+      const refused =
+        hasTopLevelWarning &&
+        rendered.intent === "" &&
+        rendered.fields.length === 0;
+      if (refused) {
+        return {
+          description: tc.description,
+          status: "pass",
+          rendered: { match: false },
+        };
+      }
+      return {
+        description: tc.description,
+        status: "fail",
+        rendered,
+        message: appendWarnings(
+          "expected no match, but the library rendered a display",
+          model.warnings,
+        ),
+      };
+    }
+
+    const cmp = compareRendered(rendered, tc.expected);
 
     if (cmp.ok && !hasTopLevelWarning) {
       return { description: tc.description, status: "pass", rendered };
@@ -105,6 +132,12 @@ async function runOneCase(
       message: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+function isNoMatchExpectation(
+  expected: RenderedDisplay | NoMatchExpectation,
+): expected is NoMatchExpectation {
+  return (expected as NoMatchExpectation).match === false;
 }
 
 function isEip712Case(tc: TestCaseInput): tc is Eip712TestCaseInput {
